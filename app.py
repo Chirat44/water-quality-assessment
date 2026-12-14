@@ -41,6 +41,9 @@ EXPECTED_FEATURES = [
     "Turbidity",
 ]
 
+OPTIONAL_FEATURES = {"ph", "Sulfate", "Trihalomethanes"}
+REQUIRED_FEATURES = [f for f in EXPECTED_FEATURES if f not in OPTIONAL_FEATURES]
+
 LABELS = {
     "ph": "pH",
     "Hardness": "ความกระด้าง — Hardness",
@@ -53,8 +56,10 @@ LABELS = {
     "Turbidity": "ความขุ่น — Turbidity",
 }
 
-SAFE_TEXT = "ยังไม่ต้องตรวจสอบ"
-UNSAFE_TEXT = "ควรตรวจสอบ"
+SAFE_TEXT = "ดื่มได้"
+UNSAFE_TEXT = "ดื่มไม่ได้"
+PREDICTION_WARNING = "(ห้ามใช้ผลทำนายเพียงอย่างเดียวเพื่อตัดสินใจบริโภคน้ำ)"
+MEDIAN_NOTE = "ระบบจะเติมค่าที่ขาดด้วยค่ามัธยฐาน (Median) ที่คำนวณจากชุดข้อมูลฝึกและบันทึกไว้ใน Pipeline ของโมเดล ไม่ใช่ค่าที่ตรวจวัดจริง"
 INSUFFICIENT_TEXT = "ข้อมูลไม่เพียงพอ"
 INVALID_TEXT = "ข้อมูลไม่ถูกต้อง"
 
@@ -194,7 +199,7 @@ def evaluate_records(data):
         raise ValueError(
             "ไฟล์ขาดคอลัมน์: "
             + ", ".join(missing_columns)
-            + " หากไม่มีค่าที่วัด ให้สร้างคอลัมน์นั้นไว้แล้วเว้นว่าง"
+            + " ต้องมีคอลัมน์ครบทั้ง 9 โดยเว้นว่างได้เฉพาะ pH, Sulfate และ Trihalomethanes"
         )
 
     reserved = set(RESULT_COLUMNS).intersection(data.columns)
@@ -227,7 +232,7 @@ def evaluate_records(data):
 
     eligible = (
         ~invalid_rows
-        & (entered_count >= MIN_FEATURES)
+        & valid_cells[REQUIRED_FEATURES].all(axis=1)
     )
 
     result = original.copy()
@@ -253,10 +258,10 @@ def evaluate_records(data):
             )
 
         elif not eligible.loc[index]:
-            needed = MIN_FEATURES - entered_count.loc[index]
+            missing_required = [f for f in REQUIRED_FEATURES if not valid_cells.loc[index, f]]
             result.loc[index, "หมายเหตุ"] = (
-                f"ต้องกรอกเพิ่มอย่างน้อย {needed} ฟีเจอร์ "
-                f"เพื่อให้ครบ {MIN_FEATURES}/9"
+                "ขาดฟีเจอร์ที่จำเป็น: " + ", ".join(missing_required)
+                + " กรุณากรอกให้ครบก่อนประเมิน"
             )
 
     if eligible.any():
@@ -296,7 +301,7 @@ def evaluate_records(data):
                 notes.append(
                     "ระบบเติมค่าที่ขาด: "
                     + ", ".join(missing_features)
-                    + " ควรตรวจวัดเพิ่มก่อนตีความผล"
+                    + " | " + MEDIAN_NOTE + " ควรตรวจวัดเพิ่มก่อนตีความผล"
                 )
             else:
                 notes.append("กรอกครบทั้ง 9 ฟีเจอร์")
@@ -309,7 +314,7 @@ def evaluate_records(data):
                     "โปรดตรวจสอบค่าและหน่วย"
                 )
 
-            notes.append("ผลไม่ใช่การรับรองความปลอดภัย")
+            notes.append(PREDICTION_WARNING)
             result.loc[index, "หมายเหตุ"] = " | ".join(notes)
 
     return result
@@ -450,8 +455,7 @@ Accuracy เป็นผลประเมินบนข้อมูลทด�
 
 <h2>ผลรายตัวอย่างและข้อมูลที่ใช้</h2>
 <p>
-ค่าว่างในฟีเจอร์ที่ผ่านเกณฑ์การประเมินถูกเติมด้วย Imputer
-ของโมเดล ไม่ใช่ค่าที่ตรวจวัดจริง
+ค่าว่างในฟีเจอร์ที่ไม่บังคับถูกเติมด้วย Median ที่คำนวณจากชุดข้อมูลฝึกและบันทึกไว้ใน Pipeline ของโมเดล ไม่ใช่ค่าที่ตรวจวัดจริง
 ค่าฟีเจอร์ต้องใช้หน่วยเดียวกับชุดข้อมูลฝึก
 </p>
 <div class="table-wrapper">{table}</div>
@@ -469,7 +473,7 @@ Accuracy เป็นผลประเมินบนข้อมูลทด�
 ควรตรวจวัดหรือแก้ไขข้อมูลก่อนประเมินอีกครั้ง
 </p>
 <p>
-เกณฑ์ขั้นต่ำ {MIN_FEATURES}/9 ฟีเจอร์เป็นกฎการใช้งานของเว็บ
+การกำหนดฟีเจอร์ที่จำเป็น 6 ค่าเป็นกฎการใช้งานของเว็บ
 ไม่ได้รับรองว่าข้อมูลจำนวนนี้เพียงพอสำหรับการประเมินทางวิทยาศาสตร์
 </p>
 </body>
@@ -507,9 +511,9 @@ def show_results(result, context, key_prefix):
         status = result.iloc[0]["ผลประเมิน"]
 
         if status == SAFE_TEXT:
-            st.success(status)
+            st.success(f"ผลการทำนาย: {status} {PREDICTION_WARNING}")
         elif status == UNSAFE_TEXT:
-            st.error(status)
+            st.error(f"ผลการทำนาย: {status} {PREDICTION_WARNING}")
         else:
             st.warning(status)
 
@@ -517,8 +521,8 @@ def show_results(result, context, key_prefix):
 
     cols = st.columns(4)
     cols[0].metric("ตัวอย่างทั้งหมด", len(result))
-    cols[1].metric("ยังไม่ต้องตรวจสอบ", safe)
-    cols[2].metric("ควรตรวจสอบ", unsafe)
+    cols[1].metric(SAFE_TEXT, safe)
+    cols[2].metric(UNSAFE_TEXT, unsafe)
     cols[3].metric("ยังประเมินไม่ได้", not_evaluated)
 
     
@@ -581,6 +585,15 @@ def show_results(result, context, key_prefix):
             "ไม่ใช่ความมั่นใจหรือสัดส่วนน้ำที่ยืนยันว่าปลอดภัย"
         )
 
+    if key_prefix == "manual":
+        st.markdown(
+            f"""<div style="display:flex;gap:24px;justify-content:center;align-items:center;margin:12px 0;flex-wrap:wrap;">
+            <span style="display:inline-flex;align-items:center;gap:10px;"><span style="width:16px;height:16px;background:#22c55e;display:inline-block;"></span>{SAFE_TEXT}</span>
+            <span style="display:inline-flex;align-items:center;gap:10px;"><span style="width:16px;height:16px;background:#ef4444;display:inline-block;"></span>{UNSAFE_TEXT}</span>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+
     summary_columns = [
         "ลำดับตัวอย่าง",
         "ผลประเมิน",
@@ -607,7 +620,15 @@ def show_results(result, context, key_prefix):
             hide_index=True,
         )
 
-    st.caption(DISCLAIMER)
+    st.markdown(
+        '<p style="color:#ef4444;font-weight:700;font-size:16px;">'
+        'หมายเหตุ: ผลการประเมินนี้เป็นเพียงผลการทำนายด้วยโมเดล '
+        'Support Vector Classifier (SVC) เท่านั้น '
+        'ไม่ใช่การรับรองความปลอดภัยของน้ำ '
+        'โปรดตรวจสอบและยืนยันผลทางห้องปฏิบัติการอีกครั้งก่อนนำไปบริโภค'
+        '</p>',
+        unsafe_allow_html=True,
+    )
 
     col1, col2 = st.columns(2)
 
@@ -673,14 +694,14 @@ with guide_col:
     with st.expander("📖 วิธีใช้งานและข้อจำกัด"):
         st.markdown(f"""
 **วิธีใช้งาน**
-- กรอกค่าพารามิเตอร์คุณภาพน้ำอย่างน้อย {MIN_FEATURES} จาก 9 ค่า
+- กรอกฟีเจอร์ที่จำเป็นทั้ง 6 ค่า ส่วน pH, Sulfate และ Trihalomethanes ไม่บังคับ
 - เลือกกรอกข้อมูลด้วยตนเอง หรืออัปโหลดไฟล์ CSV
-- หากมีค่าที่ไม่ได้ตรวจวัด สามารถเว้นว่างไว้ได้
+- เว้นว่างได้เฉพาะ pH, Sulfate และ Trihalomethanes
 - ใช้หน่วยและชื่อคอลัมน์ให้ตรงกับชุดข้อมูลที่ใช้ฝึกโมเดล
 
 **ข้อจำกัด**
 - ค่าที่ขาดหายจะถูกแทนด้วย Median Imputation ไม่ใช่ค่าที่ตรวจวัดจริง
-- เกณฑ์ขั้นต่ำ 6 จาก 9 ค่าเป็นเงื่อนไขของระบบ ไม่ได้รับรองความแม่นยำสำหรับข้อมูลที่ขาดทุกรูปแบบ
+- การกำหนดฟีเจอร์ที่จำเป็น 6 ค่าเป็นเงื่อนไขของระบบ ไม่ได้รับรองความแม่นยำสำหรับข้อมูลที่ขาดทุกรูปแบบ
 - โมเดลไม่ได้ตรวจสอบสารปนเปื้อนหรือจุลชีพทุกชนิด
 - ผลการทำนายเป็นการประเมินเบื้องต้น ไม่ใช่การรับรองความปลอดภัยของน้ำดื่ม
 """)
@@ -739,7 +760,7 @@ manual_tab, csv_tab = st.tabs([
 with manual_tab:
     st.subheader("ข้อมูลหนึ่งตัวอย่าง")
     st.caption(
-        "เว้นว่างเมื่อไม่มีผลวัด ไม่ต้องใส่ศูนย์แทนค่าว่าง "
+        "เว้นว่างได้เฉพาะ pH, Sulfate และ Trihalomethanes ไม่ต้องใส่ศูนย์แทนค่าว่าง "
         "ใช้หน่วยเดียวกับข้อมูลฝึกโมเดล"
     )
 
@@ -816,7 +837,7 @@ with manual_tab:
     for index, feature in enumerate(features):
         with columns[index % 3]:
             inputs[feature] = st.number_input(
-                LABELS[feature],
+                LABELS[feature] + (" (ไม่บังคับ)" if feature in OPTIONAL_FEATURES else ""),
                 min_value=0.0,
                 value=None,
                 step=0.01,
@@ -833,21 +854,22 @@ with manual_tab:
     st.progress(entered / 9)
     st.caption(f"กรอกแล้ว {entered}/9 ฟีเจอร์")
 
-    if entered < MIN_FEATURES:
-        st.info(
-            f"กรอกเพิ่มอย่างน้อย {MIN_FEATURES - entered} ฟีเจอร์ "
-            "ก่อนประเมินผล"
-        )
-    elif entered < 9:
+    missing_features = [f for f in features if inputs[f] is None]
+    missing_required = [f for f in REQUIRED_FEATURES if inputs[f] is None]
+    missing_optional = [f for f in missing_features if f in OPTIONAL_FEATURES]
+    if missing_required:
+        st.info("กรุณากรอกฟีเจอร์ที่จำเป็น: " + ", ".join(LABELS[f] for f in missing_required))
+    if missing_optional:
         st.warning(
-            f"ขาด {9 - entered} ฟีเจอร์ "
-            "ระบบจะเติมค่าโดยประมาณจาก Imputer"
+            f"ขาด {len(missing_optional)} ฟีเจอร์ (ไม่บังคับ): "
+            + ", ".join(LABELS[f] for f in missing_optional)
+            + "\n\n" + MEDIAN_NOTE
         )
 
     if st.button(
         "ประเมินผล",
         type="primary",
-        disabled=entered < MIN_FEATURES,
+        disabled=bool(missing_required),
         key="run_manual",
     ):
         try:
@@ -887,7 +909,7 @@ with csv_tab:
     st.caption(
         "หนึ่งแถวแทนหนึ่งตัวอย่าง "
         "ต้องมีคอลัมน์ฟีเจอร์ครบทั้ง 9 คอลัมน์ "
-        "แต่ค่าภายในแถวเว้นว่างได้ตามเกณฑ์"
+        "แต่เว้นว่างได้เฉพาะ pH, Sulfate และ Trihalomethanes"
     )
 
     st.code(", ".join(features), language="text")
@@ -991,7 +1013,7 @@ with csv_tab:
             )
 
             st.info(
-                "แต่ละแถวต้องมีค่าที่กรอกจริงอย่างน้อย 6 ฟีเจอร์ "
+                "แต่ละแถวต้องกรอกฟีเจอร์ที่จำเป็นทั้ง 6 ค่า (เว้นว่างได้เฉพาะ pH, Sulfate และ Trihalomethanes) "
                 "แถวที่ข้อมูลไม่พอหรือไม่ถูกต้องจะไม่ถูกทำนาย "
                 "แต่ยังแสดงในตารางผล"
             )
