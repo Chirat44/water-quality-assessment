@@ -7,3 +7,4 @@ pandas==1.5.3
 plotly==7.1.0
 joblib==1.5.1
 imbalanced-learn==0.14.2
+pyarrow==19.0.1
